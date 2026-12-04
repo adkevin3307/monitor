@@ -35,6 +35,8 @@ struct RowsKey {
     prev: Option<usize>,
     diff: bool,
     query: Option<String>,
+    /// The filters, by label.
+    filters: Vec<String>,
     wrap: bool,
     width: u16,
 }
@@ -47,6 +49,9 @@ pub struct Rows {
     pub max_width: usize,
     /// Whether each row continues the previous one (a wrapped long line).
     pub continued: Vec<bool>,
+    /// Output lines the filters leave, of how many.
+    pub shown: usize,
+    pub total: usize,
 }
 
 /// A mouse selection in the output, in content coordinates (row, column).
@@ -137,6 +142,11 @@ pub struct App {
     search_history: Vec<String>,
     /// Scroll position when the search box opened, restored on cancel.
     search_origin: usize,
+    /// Line filters (`&`), like track's: only lines that pass all of them are shown.
+    pub filters: Vec<Matcher>,
+    /// The filter box is open (`&`); `editor` holds what is typed.
+    pub filter_open: bool,
+    filter_history: Vec<String>,
     pub message: Option<String>,
     /// A jump to a search match, done once the rows for the frame are built.
     pending_jump: Option<Jump>,
@@ -238,6 +248,9 @@ impl App {
             editor: LineEditor::default(),
             search_history: Vec::new(),
             search_origin: 0,
+            filters: Vec::new(),
+            filter_open: false,
+            filter_history: Vec::new(),
             message: None,
             pending_jump: None,
             current_match: None,
@@ -405,6 +418,7 @@ impl App {
             prev: idx.checked_sub(1).map(|p| self.history[p].id),
             diff: self.diff,
             query: self.highlight_query(),
+            filters: self.filters.iter().map(Matcher::label).collect(),
             wrap: self.wrap,
             width,
         };
@@ -419,6 +433,7 @@ impl App {
                 &self.history[idx],
                 prev,
                 matcher.as_ref(),
+                &self.filters,
                 self.wrap,
                 width as usize,
             );
@@ -478,15 +493,19 @@ impl App {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
 
-        // ctrl-c cancels the search box (like esc) and quits anywhere else,
-        // as in track and git-graph.
-        if ctrl && key.code == KeyCode::Char('c') && !self.search_open {
+        // ctrl-c cancels the search and filter boxes (like esc) and quits anywhere
+        // else, as in track and git-graph.
+        if ctrl && key.code == KeyCode::Char('c') && !self.search_open && !self.filter_open {
             self.exit = Some(ExitReason::User);
             return;
         }
 
         if self.search_open {
             self.on_search_key(key, ctrl);
+            return;
+        }
+        if self.filter_open {
+            self.on_filter_key(key, ctrl);
             return;
         }
 
@@ -523,11 +542,14 @@ impl App {
 
             KeyCode::Char('q') => self.exit = Some(ExitReason::User),
             KeyCode::Esc => {
-                // First hide the search highlights (n / N show them again).
+                // First hide the search highlights (n / N show them again), then go
+                // back to the live view, then remove the newest filter.
                 if self.search.is_some() && !self.search_hidden {
                     self.search_hidden = true;
                 } else if self.time_machine() {
                     self.selected = None;
+                } else if let Some(removed) = self.filters.pop() {
+                    self.message = Some(format!("Filter removed: {}", removed.label()));
                 }
             }
             KeyCode::Char('?') => {
@@ -592,6 +614,11 @@ impl App {
             }
             KeyCode::Char('n') => self.request_jump(Jump::Next),
             KeyCode::Char('N') => self.request_jump(Jump::Prev),
+            // filter
+            KeyCode::Char('&') => {
+                self.filter_open = true;
+                self.editor.clear();
+            }
             _ => {}
         }
         self.clamp_scroll();
@@ -614,7 +641,7 @@ impl App {
             }
             return;
         }
-        if self.search_open {
+        if self.search_open || self.filter_open {
             return;
         }
         let pos = Position::new(mouse.column, mouse.row);
@@ -834,25 +861,53 @@ impl App {
                 self.scroll_y = self.search_origin;
                 return;
             }
-            KeyCode::Backspace => self.editor.backspace(),
-            KeyCode::Delete => self.editor.delete(),
-            KeyCode::Left => self.editor.left(),
-            KeyCode::Right => self.editor.right(),
-            KeyCode::Home => self.editor.home(),
-            KeyCode::End => self.editor.end(),
-            KeyCode::Char('a') if ctrl => self.editor.home(),
-            KeyCode::Char('e') if ctrl => self.editor.end(),
-            KeyCode::Char('u') if ctrl => self.editor.kill_to_start(),
-            KeyCode::Char('w') if ctrl => self.editor.delete_word(),
             KeyCode::Up => self.editor.history_prev(&self.search_history),
             KeyCode::Down => self.editor.history_next(&self.search_history),
-            KeyCode::Char(c) if !ctrl => self.editor.insert(c),
-            _ => {}
+            _ => edit_input(&mut self.editor, key, ctrl),
         }
         // Search while typing: jump to the first match from where it started.
         if self.editor.text() != before {
             self.scroll_y = self.search_origin;
             self.pending_jump = Some(Jump::From(self.search_origin, false));
+        }
+    }
+
+    /// Keys while the filter box is open, as in track: enter adds the filter (filters
+    /// stack, and `!pattern` hides matching lines), and an empty enter removes them all.
+    fn on_filter_key(&mut self, key: KeyEvent, ctrl: bool) {
+        match key.code {
+            KeyCode::Esc => self.filter_open = false,
+            KeyCode::Char('c') if ctrl => self.filter_open = false,
+            KeyCode::Backspace if self.editor.text().is_empty() => self.filter_open = false,
+            KeyCode::Enter => {
+                // Spaces are significant in patterns; an all-blank pattern counts as empty
+                let text = self.editor.text();
+                let query = if text.trim().is_empty() {
+                    String::new()
+                } else {
+                    text.to_string()
+                };
+                self.filter_open = false;
+                match Matcher::new(&query, true) {
+                    Some(filter) => {
+                        push_history(&mut self.filter_history, &query);
+                        self.filters.push(filter);
+                    }
+                    None if query.is_empty() => {
+                        if !self.filters.is_empty() {
+                            self.filters.clear();
+                            self.message = Some("All filters cleared".into());
+                        }
+                    }
+                    // A lone `!` has nothing to hide
+                    None => self.message = Some("Empty pattern".into()),
+                }
+                // The rows change: n / N start from the screen
+                self.current_match = None;
+            }
+            KeyCode::Up => self.editor.history_prev(&self.filter_history),
+            KeyCode::Down => self.editor.history_next(&self.filter_history),
+            _ => edit_input(&mut self.editor, key, ctrl),
         }
     }
 
@@ -952,6 +1007,25 @@ impl App {
     }
 }
 
+/// Editing keys shared by the search and filter boxes, the same as in track's and
+/// git-graph's input boxes.
+fn edit_input(editor: &mut LineEditor, key: KeyEvent, ctrl: bool) {
+    match key.code {
+        KeyCode::Backspace => editor.backspace(),
+        KeyCode::Delete => editor.delete(),
+        KeyCode::Left => editor.left(),
+        KeyCode::Right => editor.right(),
+        KeyCode::Home => editor.home(),
+        KeyCode::End => editor.end(),
+        KeyCode::Char('a') if ctrl => editor.home(),
+        KeyCode::Char('e') if ctrl => editor.end(),
+        KeyCode::Char('u') if ctrl => editor.kill_to_start(),
+        KeyCode::Char('w') if ctrl => editor.delete_word(),
+        KeyCode::Char(c) if !ctrl => editor.insert(c),
+        _ => {}
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Jump {
     /// The first match at or after a row (wrapping); `true` reports "not found".
@@ -960,12 +1034,14 @@ enum Jump {
     Prev,
 }
 
-/// Turns a snapshot into display rows: parses ANSI colors, expands tabs,
-/// highlights differences from `prev` and matches of `query`, and wraps.
+/// Turns a snapshot into display rows: parses ANSI colors, expands tabs, leaves out
+/// the lines `filters` hide, highlights differences from `prev` and matches of `search`,
+/// and wraps. Filters and the search match the text as shown, like track's.
 pub fn build_rows(
     snap: &Snapshot,
     prev: Option<&Snapshot>,
     search: Option<&Matcher>,
+    filters: &[Matcher],
     wrap: bool,
     width: usize,
 ) -> Rows {
@@ -985,8 +1061,20 @@ pub fn build_rows(
     let mut matches = Vec::new();
     let mut max_width = 0;
     let width = width.max(1);
+    let total = lines.len();
+    let mut shown = 0;
 
     for (i, mut line) in lines.into_iter().enumerate() {
+        let hay: String = if search.is_some() || !filters.is_empty() {
+            line.iter().map(|(c, _)| *c).collect()
+        } else {
+            String::new()
+        };
+        if !filters.iter().all(|f| f.is_match(&hay)) {
+            continue;
+        }
+        shown += 1;
+        // Differences are by line number in the whole output, shown or not
         if let Some(prev_lines) = &prev_lines {
             let empty = Vec::new();
             let old = prev_lines.get(i).unwrap_or(&empty);
@@ -1000,7 +1088,6 @@ pub fn build_rows(
         let mut match_starts = Vec::new();
         if let Some(search) = search {
             // Regex byte ranges mapped back to character indices.
-            let hay: String = line.iter().map(|(c, _)| *c).collect();
             let char_at: Vec<usize> = hay.char_indices().map(|(b, _)| b).collect();
             let index = |byte: usize| char_at.partition_point(|&b| b < byte);
             for range in search.find_ranges(&hay) {
@@ -1044,6 +1131,8 @@ pub fn build_rows(
         matches,
         max_width,
         continued,
+        shown,
+        total,
     }
 }
 
@@ -1167,10 +1256,10 @@ mod tests {
 
     #[test]
     fn wraps_and_expands_tabs() {
-        let rows = build_rows(&snap(1, "a\tb\n0123456789\n"), None, None, true, 4);
+        let rows = build_rows(&snap(1, "a\tb\n0123456789\n"), None, None, &[], true, 4);
         let t: Vec<String> = rows.lines.iter().map(text).collect();
         assert_eq!(t, vec!["a   ", "    ", "b", "0123", "4567", "89"]);
-        let rows = build_rows(&snap(1, "0123456789\nx"), None, None, false, 4);
+        let rows = build_rows(&snap(1, "0123456789\nx"), None, None, &[], false, 4);
         assert_eq!(rows.lines.len(), 2);
         assert_eq!(rows.max_width, 10);
     }
@@ -1178,7 +1267,7 @@ mod tests {
     #[test]
     fn selection_text_joins_wrapped_rows() {
         // "0123456789" wraps into 3 rows at width 4, then "abc".
-        let rows = build_rows(&snap(1, "0123456789\nabc\nxyz"), None, None, true, 4);
+        let rows = build_rows(&snap(1, "0123456789\nabc\nxyz"), None, None, &[], true, 4);
         assert_eq!(rows.continued, vec![false, true, true, false, false]);
         let sel = |a, c| Selection {
             anchor: a,
@@ -1216,6 +1305,7 @@ mod tests {
             &snap(2, "abc\nxyz"),
             Some(&snap(1, "abd\nxyz")),
             None,
+            &[],
             true,
             80,
         );
@@ -1246,6 +1336,7 @@ mod tests {
             &snap(1, out),
             None,
             Matcher::new("error", false).as_ref(),
+            &[],
             true,
             80,
         );
@@ -1256,10 +1347,44 @@ mod tests {
             &snap(1, out),
             None,
             Matcher::new("Error", false).as_ref(),
+            &[],
             true,
             80,
         );
         assert_eq!(rows.matches, vec![0]);
+    }
+
+    #[test]
+    fn filters_leave_lines_out_but_differences_follow_line_numbers() {
+        let prev = snap(1, "a 1\nb 1\nc 1");
+        let cur = snap(2, "a 1\nb 2\nc 2");
+        let not_a = [Matcher::new("!^a", true).unwrap()];
+        let search = Matcher::new("2", false);
+        let rows = build_rows(&cur, Some(&prev), search.as_ref(), &not_a, true, 80);
+        assert_eq!(
+            rows.lines.iter().map(text).collect::<Vec<_>>(),
+            ["b 2", "c 2"]
+        );
+        assert_eq!((rows.shown, rows.total), (2, 3));
+        // "b 2" is compared with line 2 of the previous output ("b 1"), not the first
+        // line shown before it: only the "2" differs
+        let reversed = |s: &Span| s.style.add_modifier.contains(Modifier::REVERSED);
+        assert!(!reversed(&rows.lines[0].spans[0]));
+        assert!(reversed(rows.lines[0].spans.last().unwrap()));
+        // The search only finds what is shown
+        assert_eq!(rows.matches, vec![0, 1]);
+        // Filters stack: a line must pass them all
+        let both = [
+            Matcher::new("b|c", true).unwrap(),
+            Matcher::new("!c", true).unwrap(),
+        ];
+        let rows = build_rows(&cur, None, None, &both, true, 80);
+        assert_eq!(rows.lines.iter().map(text).collect::<Vec<_>>(), ["b 2"]);
+        // Matched against the text as shown: colors and tabs don't get in the way
+        let colored = snap(3, "\x1b[31merror\x1b[0m\tdisk\nok");
+        let error = [Matcher::new("error +disk", true).unwrap()];
+        let rows = build_rows(&colored, None, None, &error, true, 80);
+        assert_eq!((rows.shown, rows.total), (1, 2));
     }
 }
 
@@ -1398,5 +1523,69 @@ mod history_tests {
         );
         // The current match's row is highlighted
         assert_eq!(a.current_match_row(), Some(8));
+    }
+
+    #[test]
+    fn filter_box_adds_filters_and_esc_removes_them_last() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+        let key = |a: &mut App, c: KeyCode, m: KeyModifiers| a.on_key(KeyEvent::new(c, m));
+        let press = |a: &mut App, c: KeyCode| key(a, c, KeyModifiers::NONE);
+        let type_text = |a: &mut App, s: &str| s.chars().for_each(|c| press(a, KeyCode::Char(c)));
+        let mut a = app(&[]);
+        done(&mut a, 1, "ok one\nerror two\nok three\nerror four\n", 0);
+        let mut term = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        // Draws a frame; returns the lines shown and the output panel's title row
+        let mut draw = |a: &mut App| {
+            term.draw(|f| crate::ui::draw(f, a, "host")).unwrap();
+            let buf = term.backend().buffer();
+            let title: String = (0..100).map(|x| buf[(x, 1)].symbol()).collect();
+            let rows = a.cached_rows().unwrap().lines.iter();
+            let shown: Vec<String> = rows
+                .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+                .collect();
+            (shown, title)
+        };
+
+        press(&mut a, KeyCode::Char('&'));
+        assert!(a.filter_open);
+        type_text(&mut a, "error");
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(draw(&mut a).0, ["error two", "error four"]);
+        // `!` hides, and filters stack
+        press(&mut a, KeyCode::Char('&'));
+        type_text(&mut a, "!four");
+        press(&mut a, KeyCode::Enter);
+        let (shown, title) = draw(&mut a);
+        assert_eq!(shown, ["error two"]);
+        assert!(
+            title.contains("filter: error & !four  1 of 4 lines"),
+            "{title}"
+        );
+
+        // esc: the search highlights first, then back to the live view, then the
+        // newest filter
+        press(&mut a, KeyCode::Char('/'));
+        type_text(&mut a, "two");
+        press(&mut a, KeyCode::Enter);
+        press(&mut a, KeyCode::Char(' '));
+        assert!(a.time_machine());
+        press(&mut a, KeyCode::Esc);
+        assert!(a.search_hidden && a.time_machine() && a.filters.len() == 2);
+        press(&mut a, KeyCode::Esc);
+        assert!(!a.time_machine() && a.filters.len() == 2);
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.message.as_deref(), Some("Filter removed: !four"));
+        assert_eq!(draw(&mut a).0, ["error two", "error four"]);
+
+        // An empty enter removes them all; ctrl-c in the box cancels instead of quitting
+        press(&mut a, KeyCode::Char('&'));
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.message.as_deref(), Some("All filters cleared"));
+        assert_eq!(draw(&mut a).0.len(), 4);
+        press(&mut a, KeyCode::Char('&'));
+        key(&mut a, KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(!a.filter_open && a.exit.is_none());
     }
 }

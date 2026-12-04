@@ -13,6 +13,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, Selection};
 use crate::cli::{format_bytes, format_interval};
+use crate::matcher::Matcher;
 
 // Styling follows git-graph: fixed RGB colors (not terminal theme colors,
 // which vary between terminals) chosen to stay legible on dark backgrounds,
@@ -61,6 +62,9 @@ pub fn draw(f: &mut Frame, app: &mut App, hostname: &str) {
     if app.search_open {
         draw_search(f, app);
     }
+    if app.filter_open {
+        draw_filter(f, app);
+    }
     if app.show_help {
         draw_help(f, app);
     }
@@ -81,6 +85,24 @@ fn draw_search(f: &mut Frame, app: &App) {
         app.editor.cursor(),
         info,
         &[("enter", "search"), ("↑/↓", "history"), ("esc", "cancel")],
+    );
+}
+
+/// The filter box, the same as track's.
+fn draw_filter(f: &mut Frame, app: &App) {
+    draw_input(
+        f,
+        "Filter",
+        "\u{f0b0}",
+        app.editor.text(),
+        app.editor.cursor(),
+        None,
+        &[
+            ("enter", "add"),
+            ("!pat", "exclude"),
+            ("empty", "clear all"),
+            ("esc", "cancel"),
+        ],
     );
 }
 
@@ -347,6 +369,20 @@ fn draw_output(f: &mut Frame, app: &mut App, area: Rect) {
                     Style::new().fg(DIM),
                 ));
             }
+            // The filters and how many lines they leave, as in track's title
+            if !app.filters.is_empty() {
+                let labels: Vec<String> = app.filters.iter().map(Matcher::label).collect();
+                spans.push(Span::styled(
+                    format!("  filter: {}", labels.join(" & ")),
+                    Style::new().fg(MAGENTA),
+                ));
+                if let Some(r) = app.cached_rows() {
+                    spans.push(Span::styled(
+                        format!("  {} of {} lines", r.shown, r.total),
+                        Style::new().fg(DIM),
+                    ));
+                }
+            }
             spans.push(Span::raw(" "));
             Line::from(spans)
         }
@@ -372,6 +408,16 @@ fn draw_output(f: &mut Frame, app: &mut App, area: Rect) {
 
     let current = app.current_match_row();
     let rows = app.cached_rows().expect("rows built above");
+    if rows.lines.is_empty() && rows.total > 0 {
+        // The same words as track's
+        f.render_widget(
+            Paragraph::new("no lines match the filter (esc removes it)")
+                .style(Style::new().fg(DIM))
+                .alignment(Alignment::Center),
+            inner,
+        );
+        return;
+    }
     let total = rows.lines.len();
     let height = inner.height as usize;
     let end = (app.scroll_y + height).min(total);
@@ -583,6 +629,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
                 ("g/G", "top/bottom"),
                 ("/", "search"),
                 ("n/N", "next/prev"),
+                ("&", "filter"),
                 ("J/K", "older/newer"),
                 ("esc", "back"),
                 ("?", "help"),
@@ -597,6 +644,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
                 ("g/G", "top/bottom"),
                 ("/", "search"),
                 ("n/N", "next/prev"),
+                ("&", "filter"),
                 ("space", "time machine"),
                 ("s", if app.suspended { "resume" } else { "suspend" }),
                 ("?", "help"),
@@ -630,10 +678,16 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         ("h/l ←/→", "left / right 4 columns (when not wrapping)"),
         ("H/L", "left / right half a page (when not wrapping)"),
         ("home/end", "line start / end (when not wrapping)"),
-        ("Search", ""),
+        ("Search & filter", ""),
         ("/", "search (regex, smart case)"),
         ("n/N", "next / previous match"),
-        ("esc", "hide search highlights, then back to the live view"),
+        ("&", "add a filter: show only matching lines"),
+        ("& !pattern", "add a filter: hide matching lines"),
+        ("& enter (empty)", "remove all filters"),
+        (
+            "esc",
+            "hide highlights, back to live view, remove the last filter",
+        ),
         ("Time machine", ""),
         ("space", "toggle time machine"),
         ("J/K", "older / newer result"),

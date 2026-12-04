@@ -9,6 +9,9 @@ It runs a command over and over and shows its output full-screen, and adds:
   The header lists the toggles that are on (`diff · bell · wrap`).
 - **ANSI colors**: keeps the colors from the command's output.
 - **Scrolling and search**: vim-style keys, and `/` regex search (smart case) in a small input box that jumps to matches while you type; `n`/`N` step through them and `Esc` hides the highlights. See [Shared search](#shared-search).
+- **Filters**, like track's: `&` shows only the lines that match, `&` again narrows, and `&!pattern` hides lines.
+  They stay on as new results come in and in the time machine, and the title says how many lines they leave.
+  See [Shared filter](#shared-filter).
 - **Suspend / refresh**: `s` pauses running the command, `r` refreshes (runs it right away).
 - **Precise mode** (`-p`): starts a run every interval, even if the previous one is still going (at most 16 runs at once; further ticks are skipped while 16 are running).
 - **watch-style exits**: `-e` exits on a non-zero status, `-g` exits when the output changes.
@@ -76,13 +79,16 @@ same in track, monitor and git-graph (see the shared key guideline below).
 | `H`/`L` | Left / right half a page (when not wrapping) |
 | `home`/`end` | Line start / end (when not wrapping) |
 
-**Search**
+**Search & filter**
 
 | Key | Action |
 |---|---|
 | `/` | Search (regex, smart case) |
 | `n`/`N` | Next / previous match |
-| `esc` | Hide search highlights, then back to the live view |
+| `&` | Add a filter: show only matching lines (filters stack) |
+| `&` then `!pattern` | Add a filter: hide matching lines |
+| `&` then `enter` (empty) | Remove all filters |
+| `esc` | Hide search highlights, then back to the live view, then remove the last filter |
 
 **Time machine**
 
@@ -93,7 +99,7 @@ same in track, monitor and git-graph (see the shared key guideline below).
 | `<`/`>` | Oldest / newest result |
 | `esc` | Back to the live view |
 
-**Input box** (the `/` box)
+**Input box** (the `/` and `&` boxes)
 
 | Key | Action |
 |---|---|
@@ -152,7 +158,8 @@ keys do the same thing in all three:
 | `H`/`L` | Left / right half a page |
 | `home`/`end` | Line start / end (not top / bottom) |
 | `/`, `n`/`N` | Search (regex, smart case), next / previous match |
-| `esc` | Hide search highlights, then go back |
+| `&` | Filter: show only what matches (lines, or in git-graph the commits that change a matching file); `&` again narrows, `!pattern` hides |
+| `esc` | Hide search highlights, then go back, then remove the newest filter |
 | `w` | Toggle wrap (track, monitor) |
 | `r` | Refresh: redraw the screen, and run the command again (monitor) or reload the repository (git-graph) |
 | `?` | Help, in the same window everywhere (`j`/`k` or the wheel scroll it; any other key closes it) |
@@ -196,6 +203,23 @@ HEAD.
   keeps the search (the title then says `hidden`), like vim's `:noh`; `n`/`N`
   show them again and jump to the next / previous match.
 
+## Shared filter
+
+`&` opens the same input box, titled Filter, and adds a filter:
+
+- A filter is a pattern like a search's: a regular expression with smart
+  case, matched literally when it is invalid. track and monitor keep the lines
+  that match; git-graph keeps the commits that change a file whose path
+  matches.
+- Filters stack: each one narrows what the others leave. A pattern starting
+  with `!` hides what matches instead (`\!` matches a literal `!`).
+- `enter` on an empty box removes all filters; `esc` removes the newest one,
+  after hiding the search highlights and going back.
+- The main panel's title lists the filters and what they leave, e.g.
+  `filter: error & !debug  8 of 120 lines`
+  (git-graph: `files: README  75 of 10030 commits`).
+- The search, `n`/`N` and copying with the mouse work on what the filters leave.
+
 ## Shared screen layout
 
 All three draw the same frame:
@@ -206,7 +230,7 @@ All three draw the same frame:
 │ content                                                                       █
 │                                                                               ║
 ╰──────────────────────────────────────────────────────────────────────────────╯
- j/k down/up  g/G top/bottom  / search  n/N next/prev  tool keys…  esc back  ? help  q quit
+ j/k down/up  g/G top/bottom  / search  n/N next/prev  & filter  tool keys…  esc back  ? help  q quit
 ```
 
 - The header starts with the tool's name on a cyan badge, then what it shows
@@ -217,9 +241,9 @@ All three draw the same frame:
 - A panel whose content doesn't fit has a scrollbar on its right border, in
   the border's color (cyan when the panel is focused). Nothing is drawn over
   the bottom border.
-- The footer lists keys in the same order everywhere: movement, search, the
-  tool's most used keys (`?` lists them all), `esc` back where it applies,
-  then `? help` and `q quit`.
+- The footer lists keys in the same order everywhere: movement, search,
+  filter, the tool's most used keys (`?` lists them all), `esc` back where it
+  applies, then `? help` and `q quit`.
   Keys are cyan and their descriptions gray; on a narrow terminal the tool's
   own keys are dropped first, then `? help`, and a hint is never cut in
   half. A status message (yellow) replaces the hints until the next key.
@@ -250,8 +274,8 @@ results still share memory with the previous one.
 
 Drag over the output to select text. The view stays frozen while you drag,
 and dragging past the top or bottom edge scrolls. When you release the
-button, the text is copied to the system clipboard with OSC 52, and wrapped
-lines are joined back into one line. Windows Terminal, iTerm2, kitty,
+button, the text is copied to the system clipboard with OSC 52, wrapped
+lines are joined back into one line, and lines hidden by a filter are left out. Windows Terminal, iTerm2, kitty,
 WezTerm, Alacritty and foot support OSC 52. Inside tmux, run
 `tmux set -s set-clipboard on`.
 
@@ -266,7 +290,7 @@ selection.
 ```sh
 cargo fmt
 cargo clippy --all-targets
-cargo test     # layout, diff, search, change summary and editor tests
+cargo test     # layout, diff, search, filter, change summary and editor tests
 ```
 
 | File | Contents |
