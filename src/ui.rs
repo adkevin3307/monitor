@@ -326,9 +326,17 @@ fn draw_output(f: &mut Frame, app: &mut App, area: Rect) {
         horizontal: 1,
     });
     app.view_height = inner.height as usize;
-    app.view_width = inner.width as usize;
     app.output_area = inner;
-    let has_rows = app.rows(inner.width).is_some();
+    let gutter = app.rows(inner.width).map(|r| r.gutter);
+    let has_rows = gutter.is_some();
+    // Line numbers on the left, where scrolling sideways leaves them, as in track
+    let [numbers_area, content] = Layout::horizontal([
+        Constraint::Length(gutter.unwrap_or(0) as u16),
+        Constraint::Min(1),
+    ])
+    .areas(inner);
+    app.view_width = content.width as usize;
+    app.content_area = content;
     if has_rows {
         app.after_layout();
     }
@@ -430,17 +438,44 @@ fn draw_output(f: &mut Frame, app: &mut App, area: Rect) {
             None => line.clone(),
         })
         .collect();
-    // The current search match's row, across the whole width like git-graph's
+    // Line numbers, as in track: the current match's in yellow, and none on the rows
+    // that continue a wrapped line
+    if numbers_area.width > 0 {
+        let digits = rows.gutter.saturating_sub(3);
+        let current_line = current.map(|r| rows.line_numbers[r]);
+        let numbers: Vec<Line> = (first..end)
+            .map(|r| {
+                let n = rows.line_numbers[r];
+                let starts_line = !rows.continued[r];
+                let num = if starts_line {
+                    n.to_string()
+                } else {
+                    String::new()
+                };
+                let color = if starts_line && current_line == Some(n) {
+                    YELLOW
+                } else {
+                    DIM
+                };
+                Line::from(vec![
+                    Span::styled(format!("{num:>digits$}"), Style::new().fg(color)),
+                    Span::styled(" │", Style::new().fg(DIM)),
+                ])
+            })
+            .collect();
+        f.render_widget(Paragraph::new(numbers), numbers_area);
+    }
+    // The current search match's row, across the text's width like git-graph's
     // selected commit; painted first, so the text (and match highlights) go on top
     if let Some(row) = current.filter(|r| (first..end).contains(r)) {
-        let y = inner.y + (row - first) as u16;
+        let y = content.y + (row - first) as u16;
         f.buffer_mut().set_style(
-            Rect::new(inner.x, y, inner.width, 1),
+            Rect::new(content.x, y, content.width, 1),
             Style::new().bg(SELECTED_BG),
         );
     }
     let hscroll = u16::try_from(app.scroll_x).unwrap_or(u16::MAX);
-    f.render_widget(Paragraph::new(visible).scroll((0, hscroll)), inner);
+    f.render_widget(Paragraph::new(visible).scroll((0, hscroll)), content);
 
     draw_scroll(f, area, !app.time_machine(), app.scroll_y, height, total);
 }
@@ -712,6 +747,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         ("d", "toggle diff"),
         ("b", "toggle bell"),
         ("w", "toggle wrap"),
+        ("#", "toggle line numbers"),
         ("t", "toggle title"),
         ("r", "refresh (run the command now)"),
         ("?", "help"),

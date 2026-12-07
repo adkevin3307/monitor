@@ -39,6 +39,10 @@ pub struct Cli {
     #[arg(short = 'w', long)]
     pub wrap: bool,
 
+    /// Start with line numbers displayed
+    #[arg(short = 'N', long)]
+    pub line_numbers: bool,
+
     /// Don't capture the mouse: drag uses the terminal's own selection, and the wheel
     /// scrolls only where the terminal supports alternate scroll mode
     #[arg(long)]

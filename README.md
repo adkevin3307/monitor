@@ -12,6 +12,9 @@ It runs a command over and over and shows its output full-screen, and adds:
 - **Filters**, like track's: `&` shows only the lines that match, `&` again narrows, and `&!pattern` hides lines.
   They stay on as new results come in and in the time machine, and the title says how many lines they leave.
   See [Shared filter](#shared-filter).
+- **Line numbers** with `#`, like track's (`-N` starts with them on). Lines keep their numbers in the
+  whole output when filters hide others, so they match the title's `changed: line 28`, and the
+  numbers stay on the left when scrolling sideways.
 - **Suspend / refresh**: `s` pauses running the command, `r` refreshes (runs it right away).
 - **Precise mode** (`-p`): starts a run every interval, even if the previous one is still going (at most 16 runs at once; further ticks are skipped while 16 are running).
 - **watch-style exits**: `-e` exits on a non-zero status, `-g` exits when the output changes.
@@ -48,6 +51,7 @@ monitor -x -- git status --short       # run directly, no shell
 | `-p, --precise` | run on a fixed schedule, even if the last run hasn't finished |
 | `-t, --no-title` | hide the title bar |
 | `-w, --wrap` | start with line wrapping on (off by default, like track; `w` toggles it) |
+| `-N, --line-numbers` | start with line numbers on (`#` toggles them) |
 | `--no-mouse` | don't capture the mouse: drag uses the terminal's own selection, and the wheel scrolls only where the terminal supports alternate scroll mode |
 | `-x, --exec` | run the command directly instead of through a shell |
 | `-s, --shell <SHELL>` | shell to use (default `sh`, env `MONITOR_SHELL`) |
@@ -126,6 +130,7 @@ same in track, monitor and git-graph (see the shared key guideline below).
 | `d` | Toggle diff |
 | `b` | Toggle bell |
 | `w` | Toggle wrap |
+| `#` | Toggle line numbers |
 | `t` | Toggle title |
 | `r` | Refresh (run the command now) |
 | `?` | Help |
@@ -140,8 +145,8 @@ The output title says where the shown result differs from the one before it,
 e.g. `changed: line 28` or `changed: 3 lines from line 12`. A new result is
 only kept when the output (or exit status) changed, but the change can be
 scrolled out of view, such as a `Restarting (1) 44 seconds ago` counter in
-`docker ps -a`; the title tells you where to look. Turn on `d` to highlight
-the changed characters.
+`docker ps -a`; the title tells you where to look (`#` shows line numbers).
+Turn on `d` to highlight the changed characters.
 
 ## Shared key guideline
 
@@ -161,6 +166,7 @@ keys do the same thing in all three:
 | `&` | Filter: show only what matches (lines, or in git-graph the commits that change a matching file); `&` again narrows, `!pattern` hides |
 | `esc` | Hide search highlights, then go back, then remove the newest filter |
 | `w` | Toggle wrap (track, monitor) |
+| `#` | Toggle line numbers (track, monitor) |
 | `r` | Refresh: redraw the screen, and run the command again (monitor) or reload the repository (git-graph) |
 | `?` | Help, in the same window everywhere (`j`/`k` or the wheel scroll it; any other key closes it) |
 | `q`, `ctrl-c` | Quit (in an input box, `ctrl-c` cancels it like `esc`) |
@@ -290,7 +296,7 @@ selection.
 ```sh
 cargo fmt
 cargo clippy --all-targets
-cargo test     # layout, diff, search, filter, change summary and editor tests
+cargo test     # layout, line number, diff, search, filter, change summary and editor tests
 ```
 
 | File | Contents |

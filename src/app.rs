@@ -38,6 +38,7 @@ struct RowsKey {
     /// The filters, by label.
     filters: Vec<String>,
     wrap: bool,
+    numbers: bool,
     width: u16,
 }
 
@@ -49,6 +50,11 @@ pub struct Rows {
     pub max_width: usize,
     /// Whether each row continues the previous one (a wrapped long line).
     pub continued: Vec<bool>,
+    /// The number of each row's line in the whole output, from 1: lines keep their
+    /// numbers when filters hide others, as in track.
+    pub line_numbers: Vec<usize>,
+    /// Columns left of the text for line numbers (0 when they are off).
+    pub gutter: usize,
     /// Output lines the filters leave, of how many.
     pub shown: usize,
     pub total: usize,
@@ -108,6 +114,8 @@ pub struct App {
     pub bell: bool,
     pub show_title: bool,
     pub wrap: bool,
+    /// Line numbers left of the output (#), as in track.
+    pub show_line_numbers: bool,
     pub show_help: bool,
     /// Clear and redraw the whole screen before the next frame (r: refresh).
     pub redraw: bool,
@@ -123,8 +131,10 @@ pub struct App {
     pub history_area: Rect,
     /// First visible row of the history list, kept between frames.
     pub history_offset: usize,
-    /// Inner area of the output panel last frame.
+    /// Inner area of the output panel last frame, line numbers included.
     pub output_area: Rect,
+    /// Where the output text was drawn last frame (right of the line numbers).
+    pub content_area: Rect,
     pub selection: Option<Selection>,
     /// Text being selected in the history list: (list row, column after the marker).
     pub history_selection: Option<Selection>,
@@ -228,6 +238,7 @@ impl App {
             bell: cli.bell,
             show_title: !cli.no_title,
             wrap: cli.wrap,
+            show_line_numbers: cli.line_numbers,
             show_help: false,
             redraw: false,
             help_scroll: 0,
@@ -239,6 +250,7 @@ impl App {
             history_area: Rect::default(),
             history_offset: 0,
             output_area: Rect::default(),
+            content_area: Rect::default(),
             selection: None,
             history_selection: None,
             pinned: None,
@@ -420,6 +432,7 @@ impl App {
             query: self.highlight_query(),
             filters: self.filters.iter().map(Matcher::label).collect(),
             wrap: self.wrap,
+            numbers: self.show_line_numbers,
             width,
         };
         if self.cache.as_ref().map(|(k, _)| k) != Some(&key) {
@@ -435,6 +448,7 @@ impl App {
                 matcher.as_ref(),
                 &self.filters,
                 self.wrap,
+                self.show_line_numbers,
                 width as usize,
             );
             self.cache = Some((key, rows));
@@ -588,6 +602,7 @@ impl App {
             }
             KeyCode::Char('t') => self.show_title = !self.show_title,
             KeyCode::Char('w') => self.wrap = !self.wrap,
+            KeyCode::Char('#') => self.show_line_numbers = !self.show_line_numbers,
 
             // scrolling
             KeyCode::Char('j') | KeyCode::Down => self.scroll_y += 1,
@@ -716,10 +731,10 @@ impl App {
         self.clamp_scroll();
     }
 
-    /// Maps a terminal cell to (row, column) in the output content,
-    /// clamped to the visible output area.
+    /// Maps a terminal cell to (row, column) in the output content, clamped to the
+    /// visible output text (a cell over the line numbers gives the first column shown).
     fn content_pos(&self, x: u16, y: u16) -> (usize, usize) {
-        let a = self.output_area;
+        let a = self.content_area;
         // `.max`: an area shrunk to nothing mid-drag must not make min > max
         let x = x.clamp(a.x, a.right().saturating_sub(1).max(a.x));
         let y = y.clamp(a.y, a.bottom().saturating_sub(1).max(a.y));
@@ -1036,13 +1051,15 @@ enum Jump {
 
 /// Turns a snapshot into display rows: parses ANSI colors, expands tabs, leaves out
 /// the lines `filters` hide, highlights differences from `prev` and matches of `search`,
-/// and wraps. Filters and the search match the text as shown, like track's.
+/// and wraps. Filters and the search match the text as shown, like track's. With
+/// `numbers`, line numbers take the left of `width`.
 pub fn build_rows(
     snap: &Snapshot,
     prev: Option<&Snapshot>,
     search: Option<&Matcher>,
     filters: &[Matcher],
     wrap: bool,
+    numbers: bool,
     width: usize,
 ) -> Rows {
     let lines = styled_chars(&snap.output);
@@ -1058,10 +1075,17 @@ pub fn build_rows(
 
     let mut rows = Vec::new();
     let mut continued = Vec::new();
+    let mut line_numbers = Vec::new();
     let mut matches = Vec::new();
     let mut max_width = 0;
-    let width = width.max(1);
     let total = lines.len();
+    // As wide as the last line's number (at least 3 digits), then " │ ", as in track
+    let gutter = if numbers {
+        total.max(1).to_string().len().max(3) + 3
+    } else {
+        0
+    };
+    let width = width.saturating_sub(gutter).max(1);
     let mut shown = 0;
 
     for (i, mut line) in lines.into_iter().enumerate() {
@@ -1110,6 +1134,7 @@ pub fn build_rows(
                 max_width = max_width.max(row_w);
                 rows.push(to_line(std::mem::take(&mut row)));
                 continued.push(cont);
+                line_numbers.push(i + 1);
                 cont = true;
                 row_w = 0;
             }
@@ -1123,6 +1148,7 @@ pub fn build_rows(
         max_width = max_width.max(row_w);
         rows.push(to_line(row));
         continued.push(cont);
+        line_numbers.push(i + 1);
     }
     matches.dedup();
 
@@ -1131,6 +1157,8 @@ pub fn build_rows(
         matches,
         max_width,
         continued,
+        line_numbers,
+        gutter,
         shown,
         total,
     }
@@ -1256,10 +1284,18 @@ mod tests {
 
     #[test]
     fn wraps_and_expands_tabs() {
-        let rows = build_rows(&snap(1, "a\tb\n0123456789\n"), None, None, &[], true, 4);
+        let rows = build_rows(
+            &snap(1, "a\tb\n0123456789\n"),
+            None,
+            None,
+            &[],
+            true,
+            false,
+            4,
+        );
         let t: Vec<String> = rows.lines.iter().map(text).collect();
         assert_eq!(t, vec!["a   ", "    ", "b", "0123", "4567", "89"]);
-        let rows = build_rows(&snap(1, "0123456789\nx"), None, None, &[], false, 4);
+        let rows = build_rows(&snap(1, "0123456789\nx"), None, None, &[], false, false, 4);
         assert_eq!(rows.lines.len(), 2);
         assert_eq!(rows.max_width, 10);
     }
@@ -1267,7 +1303,15 @@ mod tests {
     #[test]
     fn selection_text_joins_wrapped_rows() {
         // "0123456789" wraps into 3 rows at width 4, then "abc".
-        let rows = build_rows(&snap(1, "0123456789\nabc\nxyz"), None, None, &[], true, 4);
+        let rows = build_rows(
+            &snap(1, "0123456789\nabc\nxyz"),
+            None,
+            None,
+            &[],
+            true,
+            false,
+            4,
+        );
         assert_eq!(rows.continued, vec![false, true, true, false, false]);
         let sel = |a, c| Selection {
             anchor: a,
@@ -1307,6 +1351,7 @@ mod tests {
             None,
             &[],
             true,
+            false,
             80,
         );
         let first = &rows.lines[0];
@@ -1338,6 +1383,7 @@ mod tests {
             Matcher::new("error", false).as_ref(),
             &[],
             true,
+            false,
             80,
         );
         assert_eq!(text(&rows.lines[0]), "Error one");
@@ -1349,6 +1395,7 @@ mod tests {
             Matcher::new("Error", false).as_ref(),
             &[],
             true,
+            false,
             80,
         );
         assert_eq!(rows.matches, vec![0]);
@@ -1360,7 +1407,7 @@ mod tests {
         let cur = snap(2, "a 1\nb 2\nc 2");
         let not_a = [Matcher::new("!^a", true).unwrap()];
         let search = Matcher::new("2", false);
-        let rows = build_rows(&cur, Some(&prev), search.as_ref(), &not_a, true, 80);
+        let rows = build_rows(&cur, Some(&prev), search.as_ref(), &not_a, true, false, 80);
         assert_eq!(
             rows.lines.iter().map(text).collect::<Vec<_>>(),
             ["b 2", "c 2"]
@@ -1378,13 +1425,36 @@ mod tests {
             Matcher::new("b|c", true).unwrap(),
             Matcher::new("!c", true).unwrap(),
         ];
-        let rows = build_rows(&cur, None, None, &both, true, 80);
+        let rows = build_rows(&cur, None, None, &both, true, false, 80);
         assert_eq!(rows.lines.iter().map(text).collect::<Vec<_>>(), ["b 2"]);
         // Matched against the text as shown: colors and tabs don't get in the way
         let colored = snap(3, "\x1b[31merror\x1b[0m\tdisk\nok");
         let error = [Matcher::new("error +disk", true).unwrap()];
-        let rows = build_rows(&colored, None, None, &error, true, 80);
+        let rows = build_rows(&colored, None, None, &error, true, false, 80);
         assert_eq!((rows.shown, rows.total), (1, 2));
+    }
+
+    #[test]
+    fn line_numbers_count_every_output_line() {
+        // The numbers take "  1 │ " (at least 3 digits) from the width: text wraps at 4
+        let out = snap(1, "a\n0123456789\nb\nc");
+        let not_b = [Matcher::new("!^b$", true).unwrap()];
+        let rows = build_rows(&out, None, None, &not_b, true, true, 10);
+        assert_eq!(rows.gutter, 6);
+        assert_eq!(
+            rows.lines.iter().map(text).collect::<Vec<_>>(),
+            ["a", "0123", "4567", "89", "c"]
+        );
+        // A wrapped line's rows share its number, and the hidden line keeps its own
+        assert_eq!(rows.line_numbers, [1, 2, 2, 2, 4]);
+        assert_eq!(rows.continued, [false, false, true, true, false]);
+        // A digit more from line 1000 on; no room taken without numbers
+        let long: String = (1..=1000).map(|i| format!("{i}\n")).collect();
+        assert_eq!(
+            build_rows(&snap(2, &long), None, None, &[], true, true, 80).gutter,
+            7
+        );
+        assert_eq!(build_rows(&out, None, None, &[], true, false, 10).gutter, 0);
     }
 }
 
@@ -1587,5 +1657,75 @@ mod history_tests {
         press(&mut a, KeyCode::Char('&'));
         key(&mut a, KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(!a.filter_open && a.exit.is_none());
+    }
+
+    #[test]
+    fn line_numbers_stay_left_of_the_text() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::buffer::Buffer;
+        use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+        let press = |a: &mut App, c: KeyCode| a.on_key(KeyEvent::new(c, KeyModifiers::NONE));
+        let click = |a: &mut App, column: u16, row: u16| {
+            a.on_mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        let mut a = app(&["-N"]);
+        let dashes = "-".repeat(60);
+        done(&mut a, 1, &format!("one {dashes}\ntwo\nthree\n"), 0);
+        a.filters.push(Matcher::new("!two", true).unwrap());
+        let mut term = Terminal::new(TestBackend::new(40, 8)).unwrap();
+        let mut draw = |a: &mut App| {
+            term.draw(|f| crate::ui::draw(f, a, "host")).unwrap();
+            term.backend().buffer().clone()
+        };
+        // Screen row y (the output starts at row 2, after the header and the border)
+        let row = |buf: &Buffer, y: u16| (0..40).map(|x| buf[(x, y)].symbol()).collect::<String>();
+
+        let buf = draw(&mut a);
+        assert!(
+            row(&buf, 2).starts_with("│  1 │ one ---"),
+            "{}",
+            row(&buf, 2)
+        );
+        // Line 2 is filtered out; line 3 keeps its number
+        assert!(row(&buf, 3).starts_with("│  3 │ three"), "{}", row(&buf, 3));
+
+        // Scrolling sideways moves the text, not the numbers
+        press(&mut a, KeyCode::Char('l'));
+        let buf = draw(&mut a);
+        assert!(row(&buf, 2).starts_with("│  1 │ ----"), "{}", row(&buf, 2));
+        // Clicks map past the numbers: on them, to the first column shown
+        click(&mut a, 2, 3);
+        assert_eq!(a.selection.map(|s| s.anchor), Some((1, 4)));
+        click(&mut a, 9, 2);
+        assert_eq!(a.selection.map(|s| s.anchor), Some((0, 6)));
+
+        // The current match's number is yellow, and its row is highlighted right of it
+        press(&mut a, KeyCode::Char('/'));
+        for c in "three".chars() {
+            press(&mut a, KeyCode::Char(c));
+        }
+        press(&mut a, KeyCode::Enter);
+        let buf = draw(&mut a);
+        assert_eq!(buf[(3, 3)].fg, Color::Rgb(204, 178, 85));
+        assert_eq!(buf[(20, 3)].bg, Color::Rgb(45, 55, 75));
+        assert_eq!(buf[(6, 3)].bg, Color::Reset);
+
+        // A wrapped line is numbered on its first row only
+        press(&mut a, KeyCode::Char('w'));
+        let buf = draw(&mut a);
+        let rows: Vec<String> = (2..5).map(|y| row(&buf, y)).collect();
+        assert!(rows[0].starts_with("│  1 │ one ---"), "{rows:?}");
+        assert!(rows[1].starts_with("│    │ ----"), "{rows:?}");
+        assert!(rows[2].starts_with("│  3 │ three"), "{rows:?}");
+
+        // # hides them
+        press(&mut a, KeyCode::Char('#'));
+        assert!(row(&draw(&mut a), 2).starts_with("│one ---"));
     }
 }
