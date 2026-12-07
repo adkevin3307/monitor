@@ -12,9 +12,9 @@ It runs a command over and over and shows its output full-screen, and adds:
 - **Filters**, like track's: `&` shows only the lines that match, `&` again narrows, and `&!pattern` hides lines.
   They stay on as new results come in and in the time machine, and the title says how many lines they leave.
   See [Shared filter](#shared-filter).
-- **Line numbers** with `#`, like track's (`-N` starts with them on). Lines keep their numbers in the
-  whole output when filters hide others, so they match the title's `changed: line 28`, and the
-  numbers stay on the left when scrolling sideways.
+- **Line numbers** with `#`, like track's (`-N` starts with them on), and `:` jumps to a line number.
+  Lines keep their numbers in the whole output when filters hide others, so they match the title's
+  `changed: line 28`, and the numbers stay on the left when scrolling sideways.
 - **Suspend / refresh**: `s` pauses running the command, `r` refreshes (runs it right away).
 - **Precise mode** (`-p`): starts a run every interval, even if the previous one is still going (at most 16 runs at once; further ticks are skipped while 16 are running).
 - **watch-style exits**: `-e` exits on a non-zero status, `-g` exits when the output changes.
@@ -82,6 +82,7 @@ same in track, monitor and git-graph (see the shared key guideline below).
 | `h`/`l`, `←`/`→` | Left / right 4 columns (when not wrapping) |
 | `H`/`L` | Left / right half a page (when not wrapping) |
 | `home`/`end` | Line start / end (when not wrapping) |
+| `:` | Go to line number |
 
 **Search & filter**
 
@@ -103,7 +104,7 @@ same in track, monitor and git-graph (see the shared key guideline below).
 | `<`/`>` | Oldest / newest result |
 | `esc` | Back to the live view |
 
-**Input box** (the `/` and `&` boxes)
+**Input box** (the `/`, `&` and `:` boxes)
 
 | Key | Action |
 |---|---|
@@ -145,8 +146,8 @@ The output title says where the shown result differs from the one before it,
 e.g. `changed: line 28` or `changed: 3 lines from line 12`. A new result is
 only kept when the output (or exit status) changed, but the change can be
 scrolled out of view, such as a `Restarting (1) 44 seconds ago` counter in
-`docker ps -a`; the title tells you where to look (`#` shows line numbers).
-Turn on `d` to highlight the changed characters.
+`docker ps -a`; the title tells you where to look (`#` shows line numbers,
+and `:` jumps to one). Turn on `d` to highlight the changed characters.
 
 ## Shared key guideline
 
@@ -162,6 +163,7 @@ keys do the same thing in all three:
 | `h`/`l` | Left / right 4 columns |
 | `H`/`L` | Left / right half a page |
 | `home`/`end` | Line start / end (not top / bottom) |
+| `:` | Go to line number (track, monitor) |
 | `/`, `n`/`N` | Search (regex, smart case), next / previous match |
 | `&` | Filter: show only what matches (lines, or in git-graph the commits that change a matching file); `&` again narrows, `!pattern` hides |
 | `esc` | Hide search highlights, then go back, then remove the newest filter |

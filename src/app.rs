@@ -157,7 +157,11 @@ pub struct App {
     /// The filter box is open (`&`); `editor` holds what is typed.
     pub filter_open: bool,
     filter_history: Vec<String>,
+    /// The go-to-line box is open (`:`); `editor` holds what is typed.
+    pub goto_open: bool,
     pub message: Option<String>,
+    /// A line to go to (`:`), once the rows for the frame are built.
+    pending_line: Option<usize>,
     /// A jump to a search match, done once the rows for the frame are built.
     pending_jump: Option<Jump>,
     /// Row of the current search match: highlighted, and where n / N continue from
@@ -263,7 +267,9 @@ impl App {
             filters: Vec::new(),
             filter_open: false,
             filter_history: Vec::new(),
+            goto_open: false,
             message: None,
+            pending_line: None,
             pending_jump: None,
             current_match: None,
             exit: None,
@@ -274,6 +280,11 @@ impl App {
 
     pub fn time_machine(&self) -> bool {
         self.selected.is_some()
+    }
+
+    /// An input box is open: search (`/`), filter (`&`) or go to line (`:`).
+    fn input_open(&self) -> bool {
+        self.search_open || self.filter_open || self.goto_open
     }
 
     pub fn current_index(&self) -> Option<usize> {
@@ -507,9 +518,9 @@ impl App {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
 
-        // ctrl-c cancels the search and filter boxes (like esc) and quits anywhere
-        // else, as in track and git-graph.
-        if ctrl && key.code == KeyCode::Char('c') && !self.search_open && !self.filter_open {
+        // ctrl-c cancels an input box (like esc) and quits anywhere else, as in track
+        // and git-graph.
+        if ctrl && key.code == KeyCode::Char('c') && !self.input_open() {
             self.exit = Some(ExitReason::User);
             return;
         }
@@ -520,6 +531,10 @@ impl App {
         }
         if self.filter_open {
             self.on_filter_key(key, ctrl);
+            return;
+        }
+        if self.goto_open {
+            self.on_goto_key(key, ctrl);
             return;
         }
 
@@ -620,6 +635,11 @@ impl App {
             KeyCode::Char('L') => self.scroll_x += (self.view_width / 2).max(1),
             KeyCode::Home => self.scroll_x = 0,
             KeyCode::End => self.scroll_x = usize::MAX,
+            // Go to a line number, as in track
+            KeyCode::Char(':') => {
+                self.goto_open = true;
+                self.editor.clear();
+            }
 
             // search
             KeyCode::Char('/') => {
@@ -656,7 +676,7 @@ impl App {
             }
             return;
         }
-        if self.search_open || self.filter_open {
+        if self.input_open() {
             return;
         }
         let pos = Position::new(mouse.column, mouse.row);
@@ -926,6 +946,45 @@ impl App {
         }
     }
 
+    /// Keys while the go-to-line box is open, as in track: enter goes to the line once
+    /// the rows for the next frame are built.
+    fn on_goto_key(&mut self, key: KeyEvent, ctrl: bool) {
+        match key.code {
+            KeyCode::Esc => self.goto_open = false,
+            KeyCode::Char('c') if ctrl => self.goto_open = false,
+            KeyCode::Backspace if self.editor.text().is_empty() => self.goto_open = false,
+            KeyCode::Enter => {
+                self.goto_open = false;
+                let text = self.editor.text().trim();
+                match text.parse::<usize>() {
+                    Ok(n) if n > 0 => self.pending_line = Some(n),
+                    _ if text.is_empty() => {}
+                    _ => self.message = Some(format!("Invalid line number: {text}")),
+                }
+            }
+            _ => edit_input(&mut self.editor, key, ctrl),
+        }
+    }
+
+    /// Puts line `n` of the output (numbered from 1, as `#` shows) in the middle of the
+    /// view, like track's `:`. For a line the filters hide, the next line shown.
+    fn goto_line(&mut self, n: usize) {
+        let Some(rows) = self.cached_rows() else {
+            return;
+        };
+        let (total, last_row) = (rows.total, rows.lines.len().saturating_sub(1));
+        let row = rows.line_numbers.partition_point(|&l| l < n);
+        let shown = rows.line_numbers.get(row) == Some(&n);
+        if n > total {
+            self.message = Some(format!("Line {n} is past the end (last is {total})"));
+            return;
+        }
+        if !shown {
+            self.message = Some(format!("Line {n} is hidden by the filter"));
+        }
+        self.scroll_y = row.min(last_row).saturating_sub(self.view_height / 2);
+    }
+
     /// n / N: shows hidden highlights and jumps once the rows are rebuilt.
     fn request_jump(&mut self, jump: Jump) {
         if self.search.is_none() {
@@ -1012,9 +1071,12 @@ impl App {
         (self.match_cursor(), total)
     }
 
-    /// Called after rows are (re)built for the frame: performs a deferred jump
-    /// to a search match once the match positions are known.
+    /// Called after rows are (re)built for the frame: performs a deferred jump to a
+    /// line or a search match once the rows and match positions are known.
     pub fn after_layout(&mut self) {
+        if let Some(n) = self.pending_line.take() {
+            self.goto_line(n);
+        }
         if let Some(jump) = self.pending_jump.take() {
             self.do_jump(jump);
         }
@@ -1022,8 +1084,8 @@ impl App {
     }
 }
 
-/// Editing keys shared by the search and filter boxes, the same as in track's and
-/// git-graph's input boxes.
+/// Editing keys shared by the search, filter and go-to-line boxes, the same as in
+/// track's and git-graph's input boxes.
 fn edit_input(editor: &mut LineEditor, key: KeyEvent, ctrl: bool) {
     match key.code {
         KeyCode::Backspace => editor.backspace(),
@@ -1727,5 +1789,75 @@ mod history_tests {
         // # hides them
         press(&mut a, KeyCode::Char('#'));
         assert!(row(&draw(&mut a), 2).starts_with("│one ---"));
+    }
+
+    #[test]
+    fn colon_goes_to_a_line_number() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+        fn press(a: &mut App, c: KeyCode) {
+            a.on_key(KeyEvent::new(c, KeyModifiers::NONE));
+        }
+        fn draw(a: &mut App, term: &mut Terminal<TestBackend>) -> String {
+            term.draw(|f| crate::ui::draw(f, a, "host")).unwrap();
+            let buf = term.backend().buffer();
+            (0..60).map(|x| buf[(x, 2)].symbol()).collect()
+        }
+        // Types `:text` and enter, then draws the frame that makes the jump
+        fn goto(a: &mut App, term: &mut Terminal<TestBackend>, text: &str) {
+            press(a, KeyCode::Char(':'));
+            text.chars().for_each(|c| press(a, KeyCode::Char(c)));
+            press(a, KeyCode::Enter);
+            draw(a, term);
+        }
+        let mut a = app(&[]);
+        let out: String = (1..=100).map(|i| format!("{i}\n")).collect();
+        done(&mut a, 1, &out, 0);
+        // 20 output rows
+        let mut term = Terminal::new(TestBackend::new(60, 24)).unwrap();
+        draw(&mut a, &mut term);
+
+        press(&mut a, KeyCode::Char(':'));
+        assert!(draw(&mut a, &mut term).contains(" Go to line "));
+        press(&mut a, KeyCode::Esc);
+        assert!(!a.goto_open);
+        // The line goes to the middle of the view, or as close as the ends allow
+        goto(&mut a, &mut term, "70");
+        assert_eq!(a.scroll_y, 69 - 10);
+        goto(&mut a, &mut term, "95");
+        assert_eq!(a.scroll_y, 100 - 20);
+        goto(&mut a, &mut term, " 7 ");
+        assert_eq!((a.scroll_y, a.message.as_deref()), (0, None));
+        for (text, message) in [
+            ("500", "Line 500 is past the end (last is 100)"),
+            ("0", "Invalid line number: 0"),
+            ("abc", "Invalid line number: abc"),
+        ] {
+            goto(&mut a, &mut term, text);
+            assert_eq!(a.message.as_deref(), Some(message));
+        }
+
+        // A line the filters hide gives the next line shown: 1–49, then 60 at row 49
+        a.filters.push(Matcher::new("!^5.$", true).unwrap());
+        goto(&mut a, &mut term, "55");
+        assert_eq!(
+            a.message.as_deref(),
+            Some("Line 55 is hidden by the filter")
+        );
+        assert_eq!(a.scroll_y, 49 - 10);
+        a.filters.clear();
+
+        // Wrapped lines take two rows each here: line 30 starts at row 58
+        let wide: String = (1..=100).map(|i| format!("{i:<70}\n")).collect();
+        done(&mut a, 2, &wide, 0);
+        press(&mut a, KeyCode::Char('w'));
+        goto(&mut a, &mut term, "30");
+        assert_eq!(a.scroll_y, 58 - 10);
+
+        // ctrl-c in the box cancels it instead of quitting
+        press(&mut a, KeyCode::Char(':'));
+        a.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(!a.goto_open && a.exit.is_none());
     }
 }

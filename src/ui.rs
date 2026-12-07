@@ -65,6 +65,9 @@ pub fn draw(f: &mut Frame, app: &mut App, hostname: &str) {
     if app.filter_open {
         draw_filter(f, app);
     }
+    if app.goto_open {
+        draw_goto(f, app);
+    }
     if app.show_help {
         draw_help(f, app);
     }
@@ -103,6 +106,19 @@ fn draw_filter(f: &mut Frame, app: &App) {
             ("empty", "clear all"),
             ("esc", "cancel"),
         ],
+    );
+}
+
+/// The go-to-line box, the same as track's.
+fn draw_goto(f: &mut Frame, app: &App) {
+    draw_input(
+        f,
+        "Go to line",
+        "#",
+        app.editor.text(),
+        app.editor.cursor(),
+        None,
+        &[("enter", "jump"), ("esc", "cancel")],
     );
 }
 
@@ -713,6 +729,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         ("h/l ←/→", "left / right 4 columns (when not wrapping)"),
         ("H/L", "left / right half a page (when not wrapping)"),
         ("home/end", "line start / end (when not wrapping)"),
+        (":", "go to line number"),
         ("Search & filter", ""),
         ("/", "search (regex, smart case)"),
         ("n/N", "next / previous match"),
