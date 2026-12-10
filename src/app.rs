@@ -562,6 +562,16 @@ impl App {
         let half = (self.view_height / 2).max(1);
         let page = self.view_height.max(1);
 
+        // Ctrl or alt with a character does only its own binding, never the plain key's
+        // action, as in track: ctrl-q doesn't quit, alt-w doesn't wrap. (Ctrl and alt
+        // together are AltGr on some keyboards, which types ordinary characters.)
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        if let KeyCode::Char(c) = key.code
+            && ctrl != alt
+            && !(ctrl && matches!(c, 'd' | 'u' | 'f' | 'b'))
+        {
+            return;
+        }
         match key.code {
             // Ctrl scrolling first so the plain-letter toggles below don't shadow it.
             KeyCode::Char('d') if ctrl => self.scroll_y += half,
@@ -1553,6 +1563,50 @@ mod history_tests {
 
     fn ids(app: &App) -> Vec<(usize, usize)> {
         app.history.iter().map(|s| (s.id, s.runs)).collect()
+    }
+
+    #[test]
+    fn ctrl_or_alt_with_a_letter_does_only_its_own_binding() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let mut a = app(&[]);
+        done(&mut a, 1, &"line\n".repeat(100), 0);
+        let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        term.draw(|f| crate::ui::draw(f, &mut a, "host")).unwrap();
+        let (ctrl, alt) = (KeyModifiers::CONTROL, KeyModifiers::ALT);
+        let key =
+            |a: &mut App, c: char, m: KeyModifiers| a.on_key(KeyEvent::new(KeyCode::Char(c), m));
+        // Not the plain key's action: ctrl-q and alt-q don't quit, ctrl-w doesn't wrap, ...
+        for (c, m) in [
+            ('q', ctrl),
+            ('q', alt),
+            ('w', ctrl),
+            ('s', ctrl),
+            ('d', alt),
+            ('t', ctrl),
+            ('b', alt),
+            (' ', ctrl),
+            ('G', alt),
+        ] {
+            key(&mut a, c, m);
+        }
+        assert!(a.exit.is_none() && !a.wrap && !a.suspended && !a.diff && !a.bell);
+        assert!(a.show_title && !a.time_machine() && a.scroll_y == 0);
+        // Their own bindings do: paging, and ctrl-c quits
+        let half = (a.view_height / 2).max(1);
+        key(&mut a, 'd', ctrl);
+        assert_eq!(a.scroll_y, half);
+        key(&mut a, 'u', ctrl);
+        assert_eq!(a.scroll_y, 0);
+        key(&mut a, 'f', ctrl);
+        assert_eq!(a.scroll_y, a.view_height);
+        key(&mut a, 'b', ctrl);
+        assert_eq!(a.scroll_y, 0);
+        // Ctrl and alt together are AltGr, which types the character: w wraps
+        key(&mut a, 'w', ctrl | alt);
+        assert!(a.wrap);
+        key(&mut a, 'c', ctrl);
+        assert!(a.exit.is_some());
     }
 
     #[test]
