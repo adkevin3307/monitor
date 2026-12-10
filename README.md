@@ -8,11 +8,11 @@ It runs a command over and over and shows its output full-screen, and adds:
 - **Diff highlighting**: shows which characters changed since the previous run (`-d` / `d`).
   The header lists the toggles that are on (`diff · bell · wrap`).
 - **ANSI colors**: keeps the colors from the command's output.
-- **Scrolling and search**: vim-style keys, and `/` regex search (smart case) in a small input box that jumps to matches while you type; `n`/`N` step through them and `Esc` hides the highlights. See [Shared search](#shared-search).
-- **Filters**, like track's: `&` shows only the lines that match, `&` again narrows, and `&!pattern` hides lines.
+- **Scrolling and search**: vim-style keys, and `/` regex search (smart case) in a small input box that jumps to matches while you type; `n`/`N` step through them and `Esc` hides the highlights. See [Search](#search).
+- **Filters**: `&` shows only the lines that match, `&` again narrows, and `&!pattern` hides lines.
   They stay on as new results come in and in the time machine, and the title says how many lines they leave.
-  See [Shared filter](#shared-filter).
-- **Line numbers** with `#`, like track's (`-N` starts with them on), and `:` jumps to a line number.
+  See [Filter](#filter).
+- **Line numbers** with `#` (`-N` starts with them on), and `:` jumps to a line number.
   Lines keep their numbers in the whole output when filters hide others, so they match the title's
   `changed: line 28`, and the numbers stay on the left when scrolling sideways.
 - **Suspend / refresh**: `s` pauses running the command, `r` refreshes (runs it right away).
@@ -21,10 +21,10 @@ It runs a command over and over and shows its output full-screen, and adds:
 - **Safe with any command**: output is kept up to 16 MiB per run (a command that writes more, like
   `yes` or a `ping` without `-c`, is stopped there and the output says so), and commands run without
   the terminal, so a password prompt fails at once instead of hanging, and `--shell-options -i` works.
-  Like track, only colors are kept from escape sequences, and a line redrawn with `\r` shows its
+  Only colors are kept from escape sequences, and a line redrawn with `\r` shows its
   latest text.
 
-Unlike `watch`, `-w` turns wrapping *on*: monitor starts unwrapped, like track.
+Unlike `watch`, `-w` turns wrapping *on*: monitor starts unwrapped.
 
 ## Install
 
@@ -50,7 +50,7 @@ monitor -x -- git status --short       # run directly, no shell
 | `-b, --bell` | ring the bell when the output changes |
 | `-p, --precise` | run on a fixed schedule, even if the last run hasn't finished |
 | `-t, --no-title` | hide the title bar |
-| `-w, --wrap` | start with line wrapping on (off by default, like track; `w` toggles it) |
+| `-w, --wrap` | start with line wrapping on (off by default; `w` toggles it) |
 | `-N, --line-numbers` | start with line numbers on (`#` toggles them) |
 | `--no-mouse` | don't capture the mouse: drag uses the terminal's own selection, and the wheel scrolls only where the terminal supports alternate scroll mode |
 | `-x, --exec` | run the command directly instead of through a shell |
@@ -68,9 +68,7 @@ Many programs turn off colors when their output isn't a terminal, so pass
 ## Keys
 
 Press `?` in the app for this list (`j`/`k` or the wheel scroll it when it
-doesn't fit; any other key closes it). The keys and their wording are the
-same in track, monitor, git-graph and claude-sessions (see the shared key
-guideline below).
+doesn't fit; any other key closes it).
 
 **Navigation**
 
@@ -150,45 +148,10 @@ scrolled out of view, such as a `Restarting (1) 44 seconds ago` counter in
 `docker ps -a`; the title tells you where to look (`#` shows line numbers,
 and `:` jumps to one). Turn on `d` to highlight the changed characters.
 
-## Shared key guideline
+## Search
 
-`track`, `monitor`, `git-graph` and `claude-sessions` follow one key
-guideline, so the same keys do the same thing in all four:
-
-| Key | Meaning |
-|---|---|
-| `j`/`k`, `↓`/`↑` | Down / up |
-| `ctrl-d`/`ctrl-u` | Half page down / up |
-| `PgDn`/`PgUp`, `ctrl-f`/`ctrl-b` | Page down / up |
-| `g`/`G` | Top / bottom |
-| `h`/`l` | Left / right 4 columns |
-| `H`/`L` | Left / right half a page |
-| `home`/`end` | Line start / end (not top / bottom) |
-| `:` | Go to line number (track, monitor, and git-graph's whole files) |
-| `/`, `n`/`N` | Search what the focused pane shows (regex, smart case), next / previous match |
-| `&` | Filter: show only what matches (lines; in git-graph the commits that change a matching file, in claude-sessions the sessions); `&` again narrows, `!pattern` hides |
-| `esc` | Hide the focused pane's search highlights, then go back, then remove the newest filter |
-| `w` | Toggle wrap (track, monitor) |
-| `#` | Toggle line numbers (track, monitor, and git-graph's whole files) |
-| `d` | Show what changed: since the previous run (monitor), or what the commit changed (git-graph's whole files) |
-| `r` | Refresh: redraw the screen, and run the command again (monitor), reload the repository (git-graph) or read the sessions again (claude-sessions) |
-| `?` | Help, in the same window everywhere (`j`/`k` or the wheel scroll it; any other key closes it) |
-| `q`, `ctrl-c` | Quit (in an input box, `ctrl-c` cancels it like `esc`) |
-| mouse wheel | Scroll (`ctrl` + wheel: faster) |
-| mouse drag | Select text and copy it with OSC 52 on release (up to 512 KB) |
-| shift + drag | The terminal's own selection |
-
-Other keys are specific to one tool, and no key just repeats another one.
-In `git-graph`'s commit list, which doesn't scroll sideways, `H` jumps to
-HEAD.
-
-## Shared search
-
-`/` searches what the pane with focus shows, the pane `j`/`k` move: `track`'s
-log, `monitor`'s output, `git-graph`'s commits, commit details, file list,
-diff or whole file, and `claude-sessions`' sessions, preview or clean mode's
-list. Each pane keeps its own search. It opens the same small input box near
-the top of the screen in all four (in the style of snacks.nvim's input):
+`/` searches the output. It opens a small input box near the top of the
+screen (in the style of snacks.nvim's input):
 
 ```
           ╭───────────────────── Search ─────────────────────╮
@@ -207,67 +170,61 @@ the top of the screen in all four (in the style of snacks.nvim's input):
   `ctrl-u`/`ctrl-w` delete to the start / the previous word, `↑`/`↓` browse
   earlier searches, and `backspace` on an empty box closes it.
 - `n`/`N` move to the next / previous match. The current match's line is
-  highlighted (in a list it is the selected item: `git-graph`'s commit or
-  file, `claude-sessions`' session or clean mode's item), and the view only
-  scrolls when the match is off screen, keeping 3 lines of context. Scroll
-  the current match out of view and `n`/`N` start from the screen instead.
-- The searched pane's title shows the search and the current match, e.g.
+  highlighted, and the view only scrolls when the match is off screen,
+  keeping 3 lines of context. Scroll the current match out of view and
+  `n`/`N` start from the screen instead.
+- The output panel's title shows the search and the current match, e.g.
   `/error  3/12`.
 - Matches are highlighted in black on yellow. `esc` hides the highlights but
   keeps the search (the title then says `hidden`), like vim's `:noh`; `n`/`N`
   show them again and jump to the next / previous match.
 
-## Shared filter
+## Filter
 
 `&` opens the same input box, titled Filter, and adds a filter:
 
 - A filter is a pattern like a search's: a regular expression with smart
-  case, matched literally when it is invalid. track and monitor keep the lines
-  that match; git-graph keeps the commits that change a file whose path
-  matches; claude-sessions keeps the sessions whose title, first prompt,
-  folder, branch or id matches.
+  case, matched literally when it is invalid. It keeps the lines that match.
 - Filters stack: each one narrows what the others leave. A pattern starting
   with `!` hides what matches instead (`\!` matches a literal `!`).
 - `enter` on an empty box removes all filters; `esc` removes the newest one,
-  after hiding the search highlights and going back.
-- The main panel's title lists the filters and what they leave, e.g.
-  `filter: error & !debug  8 of 120 lines`
-  (git-graph: `files: README  75 of 10030 commits`, claude-sessions:
-  `filter: api  3 of 6 sessions`).
+  after hiding the search highlights and leaving the time machine.
+- The output panel's title lists the filters and what they leave, e.g.
+  `filter: error & !debug  8 of 120 lines`.
 - The search, `n`/`N` and copying with the mouse work on what the filters leave.
 
-## Shared screen layout
+## Screen layout
 
-All four draw the same frame:
+The screen is drawn in this frame:
 
 ```
- tool  what it shows  state · flags that are on              tool-specific info
+ monitor  what it shows  state · flags that are on                    more info
 ╭ Panel  details ─────────────────────────────────────── /search  current/total ╮
 │ content                                                                       █
 │                                                                               ║
 ╰──────────────────────────────────────────────────────────────────────────────╯
- j/k down/up  g/G top/bottom  / search  n/N next/prev  & filter  tool keys…  esc back  ? help  q quit
+ j/k down/up  g/G top/bottom  / search  n/N next/prev  & filter  more keys…  esc back  ? help  q quit
 ```
 
-- The header starts with the tool's name on a cyan badge, then what it shows
-  (cut short with `…` when space runs out), its state, and the flags that
-  are on (e.g. `wrap`, `diff · bell · wrap`). The tool-specific info on the
-  right appears when everything fits.
+- The header starts with `monitor` on a cyan badge, then what it shows (cut
+  short with `…` when space runs out), its state, and the toggles that are on
+  (e.g. `diff · bell · wrap`). The host and the time on the right appear
+  when everything fits.
 - Panels have rounded borders; the focused one is cyan.
 - A panel whose content doesn't fit has a scrollbar on its right border, in
   the border's color (cyan when the panel is focused). Nothing is drawn over
   the bottom border.
-- The footer lists keys in the same order everywhere: movement, search,
-  filter, the tool's most used keys (`?` lists them all), `esc` back where it
-  applies, then `? help` and `q quit`.
-  Keys are cyan and their descriptions gray; on a narrow terminal the hints
-  are dropped from the end of the tool's own keys backwards, so `esc back`,
-  `? help` and `q quit` stay the longest, and a hint is never cut in half. A
-  status message (yellow) replaces the hints until the next key.
+- The footer lists keys in the same order on every screen: movement,
+  search, filter, the screen's most used keys (`?` lists them all), `esc`
+  back where it applies, then `? help` and `q quit`. Keys are cyan and their
+  descriptions gray; on a narrow terminal the hints are dropped from the end
+  of the screen's own keys backwards, so `esc back`, `? help` and `q quit`
+  stay the longest, and a hint is never cut in half. A status message
+  (yellow) replaces the hints until the next key.
 - The mouse is captured, so the wheel scrolls and a drag selects text.
   `--no-mouse` leaves it to the terminal and asks for alternate scroll mode,
   so the wheel still scrolls where the terminal supports it.
-- However the tool ends (`q`, `ctrl-c`, a termination signal from outside
+- However monitor ends (`q`, `ctrl-c`, a termination signal from outside
   such as `kill` or closing the terminal or tmux pane, or a crash), the
   terminal is restored: normal screen, cursor, keyboard and mouse.
 - Double-width characters (Chinese, Japanese, Korean) stay whole, including
@@ -291,10 +248,10 @@ results still share memory with the previous one.
 
 Drag over the output to select text. The view stays frozen while you drag,
 and dragging past the top or bottom edge scrolls. When you release the
-button, the text is copied to the system clipboard with OSC 52, wrapped
-lines are joined back into one line, and lines hidden by a filter are left out. Windows Terminal, iTerm2, kitty,
-WezTerm, Alacritty and foot support OSC 52. Inside tmux, run
-`tmux set -s set-clipboard on`.
+button, the text is copied to the system clipboard with OSC 52 (up to
+512 KB), wrapped lines are joined back into one line, and lines hidden by a
+filter are left out. Windows Terminal, iTerm2, kitty, WezTerm, Alacritty and
+foot support OSC 52. Inside tmux, run `tmux set -s set-clipboard on`.
 
 In time machine, you can also drag over the history list to copy result
 times; a plain click there picks a result.
@@ -316,25 +273,16 @@ cargo test     # layout, line number, diff, search, filter, change summary and e
 | `src/app.rs` | Application state: history, time machine, scrolling, search, selection |
 | `src/ui.rs` | Rendering with ratatui |
 | `src/cli.rs` | Command-line options |
-| `src/escapes.rs` | Removes escape sequences other than colors before parsing (shared with track) |
-| `src/terminal.rs` | Entering and restoring the terminal, panics, OSC 52 copying (shared) |
-| `src/signals.rs` | Quitting cleanly on termination signals (shared) |
-| `src/input.rs` | Search box line editor and history (shared) |
-| `src/matcher.rs` | Smart-case regex search patterns (shared) |
+| `src/escapes.rs` | Removes escape sequences other than colors before parsing |
+| `src/terminal.rs` | Entering and restoring the terminal, panics, OSC 52 copying |
+| `src/signals.rs` | Quitting cleanly on termination signals |
+| `src/input.rs` | Search box line editor and history |
+| `src/matcher.rs` | Smart-case regex search patterns |
 | `src/main.rs` | Terminal setup and the event loop |
 
 ### Code style
 
-track, monitor, git-graph and claude-sessions share one code style, so a
-change can be carried between them:
-
-- `rustfmt.toml` is the same in all four; run `cargo fmt` before committing.
+- Run `cargo fmt` (set up in `rustfmt.toml`) before committing.
 - `cargo clippy --all-targets` must report nothing, and `cargo test` must pass.
-- `src/input.rs` (line editor and history) and `src/matcher.rs` (smart-case
-  regex search) are identical copies; change them in all four together.
-- The same `[profile.release]` (LTO, one codegen unit, stripped) and
-  `rust-version = "1.88"`; dependencies are listed alphabetically, with the
-  same versions where they overlap.
-- The tools' own versions (`version` in `Cargo.toml`) keep the same major
-  and minor numbers; only the patch number may differ. A new minor or major
-  version is released in all four together, each at patch 0.
+- `[profile.release]` builds with LTO and one codegen unit and strips the
+  binary; `rust-version = "1.88"`; dependencies are listed alphabetically.
