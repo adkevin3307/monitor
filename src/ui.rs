@@ -724,7 +724,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         ("Navigation", ""),
         ("j/k ↓/↑", "down / up"),
         ("ctrl-d/u", "half page down / up"),
-        ("PgDn/PgUp, ctrl-f/b", "page down / up"),
+        ("PgDn/PgUp", "page down / up"),
         ("g/G", "top / bottom"),
         ("h/l ←/→", "left / right 4 columns (when not wrapping)"),
         ("H/L", "left / right half a page (when not wrapping)"),

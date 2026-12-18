@@ -568,7 +568,7 @@ impl App {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         if let KeyCode::Char(c) = key.code
             && ctrl != alt
-            && !(ctrl && matches!(c, 'd' | 'u' | 'f' | 'b'))
+            && !(ctrl && matches!(c, 'd' | 'u'))
         {
             return;
         }
@@ -576,8 +576,6 @@ impl App {
             // Ctrl scrolling first so the plain-letter toggles below don't shadow it.
             KeyCode::Char('d') if ctrl => self.scroll_y += half,
             KeyCode::Char('u') if ctrl => self.scroll_y = self.scroll_y.saturating_sub(half),
-            KeyCode::Char('f') if ctrl => self.scroll_y += page,
-            KeyCode::Char('b') if ctrl => self.scroll_y = self.scroll_y.saturating_sub(page),
 
             KeyCode::Char('q') => self.exit = Some(ExitReason::User),
             KeyCode::Esc => {
@@ -1587,6 +1585,9 @@ mod history_tests {
             ('b', alt),
             (' ', ctrl),
             ('G', alt),
+            // ctrl-b rings no bell, and neither it nor ctrl-f pages (PgUp/PgDn do)
+            ('b', ctrl),
+            ('f', ctrl),
         ] {
             key(&mut a, c, m);
         }
@@ -1597,10 +1598,6 @@ mod history_tests {
         key(&mut a, 'd', ctrl);
         assert_eq!(a.scroll_y, half);
         key(&mut a, 'u', ctrl);
-        assert_eq!(a.scroll_y, 0);
-        key(&mut a, 'f', ctrl);
-        assert_eq!(a.scroll_y, a.view_height);
-        key(&mut a, 'b', ctrl);
         assert_eq!(a.scroll_y, 0);
         // Ctrl and alt together are AltGr, which types the character: w wraps
         key(&mut a, 'w', ctrl | alt);
